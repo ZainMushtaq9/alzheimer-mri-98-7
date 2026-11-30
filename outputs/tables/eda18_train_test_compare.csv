@@ -1,0 +1,5 @@
+class,train_n,test_n,train_pct,test_pct
+Mild Demented,724,172,14.14,13.44
+Moderate Demented,49,15,0.96,1.17
+Non Demented,2566,634,50.12,49.53
+Very Mild Demented,1781,459,34.79,35.86

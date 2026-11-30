@@ -1,0 +1,12 @@
+item,value
+total images,6400
+train images,5120
+test images,1280
+classes,4
+image size,128x128 grayscale uint8 (all images)
+Moderate Demented total,64
+Non Demented total,3200
+duplicated md5 rows in train,0
+duplicated md5 rows in test,0
+md5 values in both train and test,0
+handcrafted features per image (modelling),40
