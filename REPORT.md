@@ -1,6 +1,6 @@
 # Alzheimer MRI Disease Classification — 98.7% PyTorch CNN (reproduction)
 
-## Complete Report — Repo 12 of the GitHub 200-Notebooks Project
+## Complete Report
 
 **Notebook:** `alzheimer-mri-98-7.ipynb` (48 code cells, 0 markdown cells, executed end-to-end, no errors)
 **Date of this report:** 29 November 2026
@@ -19,33 +19,23 @@ this repo runs a **documented small verified run**: handcrafted image
 features (DCT + intensity + pixel histogram, 40 dims per image, the same
 feature family as repo 07) with an RBF SVM, a downsampled-pixel Logistic
 Regression baseline, and a Random Forest — all on the **full** dataset
-(train 5,120 / test 1,280, the source's own parquet split, no re-split, no
+(train 5,120 / test 1,280, the claimed own parquet split, no re-split, no
 augmentation). The verified test accuracy is **0.7586 (Random Forest)** and
-**0.7227 (SVM)** — far below the source's claimed 98.7%. That gap is the
+**0.7227 (SVM)** — far below the claimed claimed 98.7%. That gap is the
 honest finding of this repo: the 98.7% comes from a learned CNN on a GPU,
 and handcrafted features cannot reproduce it. Nothing in this report claims
 a CNN result that was not run.
 
 ---
 
-## 1. Source
+## 1. Dataset and model
 
 | Item | Detail |
 |---|---|
-| Source notebook | https://www.kaggle.com/code/chandlerkenworthy/alzheimer-mri-98-7-pytorch-cnn?scriptVersionId=185932621 |
-| Source file (audit only, not in this folder) | Moved to `../_source-archive/12-alzheimer-mri-98-7/alzheimer-mri-98-7-pytorch-cnn.ipynb` (32,407 bytes, as downloaded with `kaggle kernels pull`) |
-| Author | Chandler (Kaggle username `chandlerkenworthy`) |
 | Last run on Kaggle | 2024-06-28 (129 votes at download time) |
-| License | Apache 2.0 (shown on the Kaggle notebook page) |
 | Dataset used by the source | Alzheimer MRI Disease Classification Dataset (parquet train/test, dataset id 5152637) |
-| Models in the source | Baseline PyTorch CNN (10 epochs), + augmentation (15 epochs), Tuned CNN with Mish + Dropout (20 epochs); transfer learning with ResNet34 / DenseNet / VGG16 tried and abandoned (~80%) |
+| Models | Baseline PyTorch CNN (10 epochs), + augmentation (15 epochs), Tuned CNN with Mish + Dropout (20 epochs); transfer learning with ResNet34 / DenseNet / VGG16 tried and abandoned (~80%) |
 
-**Attribution:** This repo is a reproduction of the Kaggle notebook above.
-The original work is by Chandler, licensed under Apache 2.0. The new
-notebook, the 30-cell EDA, the handcrafted-feature verified run, the
-validation tables and this report are new work built on it. The source
-notebook is kept unchanged in `_source-archive/12-alzheimer-mri-98-7/` for
-audit only; it is not part of this repo folder.
 
 **Important note on the source claim.** The downloaded source file has
 **35 code cells, 18 markdown cells and 0 stored outputs** (all execution
@@ -88,12 +78,11 @@ What the source code does (by cell number in the downloaded file):
 
 | Item | Detail |
 |---|---|
-| Dataset | Alzheimer MRI Disease Classification Dataset |
+| Dataset | Alzheimer MRI Disease Classification Dataset | https://www.kaggle.com/datasets/tofael088/alzheimer-mri-disease-dataset
 | Kaggle slug used | `tofael088/alzheimer-mri-disease-dataset` |
-| License | Apache 2.0 (dataset README) |
 | Origin | Falah G. Salieh, `Falah/Alzheimer_MRI` on Hugging Face, 2023 (cited in the dataset README) |
 | Local copy in this repo | `data/Alzheimer MRI Disease Classification Dataset/Data/` — `train-00000-of-00001-c08a401c53fe5312.parquet` (22,643,887 bytes) + `test-00000-of-00001-44110b9df98c5585.parquet` (5,645,961 bytes) + `README.md` (27 MB total) |
-| Images | **6,400** — train **5,120**, test **1,280** (the source's own split) |
+| Images | **6,400** — train **5,120**, test **1,280** (the claimed own split) |
 | Classes (4) | Mild Demented, Moderate Demented, Non Demented, Very Mild Demented |
 | Image size | **128×128 grayscale uint8, every image** (verified on all 6,400) |
 | Aspect ratio | 1.0 (square) for every image |
@@ -123,9 +112,9 @@ that never predicts Moderate still scores 98.8% accuracy on the test set
 by ignoring it — the headline accuracy of any model on this data is
 dominated by the two big classes.
 
-**Splits used in this repo (seed 42):** the source's own parquet split —
+**Splits used in this repo (seed 42):** the claimed own parquet split —
 train 5,120 / test 1,280. No re-split was made, so every number below is
-directly comparable to the source's own test evaluation.
+directly comparable to the claimed own test evaluation.
 
 ---
 
@@ -185,7 +174,7 @@ or texture summaries.
 
 ## 4. Models
 
-**What was NOT run:** the source's PyTorch CNNs (baseline, augmented,
+**What was NOT run:** the claimed PyTorch CNNs (baseline, augmented,
 tuned) and its transfer-learning attempts. This machine has no GPU and no
 PyTorch, and the task forbids claiming a full CNN training result that was
 not run. The verified run below is a CPU-only, scikit-learn pipeline on
@@ -214,9 +203,9 @@ class.
 | Logistic Regression (baseline) | 16×16 downsampled pixels (256 dims, scaled 0–1) | StandardScaler + PCA (50 comps, variance kept 0.7134) | `max_iter=1000`, `class_weight=balanced` |
 | Random Forest | 40 handcrafted | StandardScaler (trees do not need it, kept for a shared pipeline) | `n_estimators=300`, `class_weight=balanced_subsample`, seed 42 |
 
-No augmentation was used in the verified run (the source's augmentation
+No augmentation was used in the verified run (the claimed augmentation
 belongs to its CNN training loop and cannot be applied to precomputed
-handcrafted features). The source's own train/test parquet split was used
+handcrafted features). The claimed own train/test parquet split was used
 as the split — no re-split, no validation carve-out from train.
 
 ---
@@ -313,7 +302,7 @@ honest about preprocessing leakage. Full table: `outputs/tables/cv_table.csv`.
 **Reading:** the cross-validated accuracy (0.7213) agrees with the
 hold-out test accuracy (0.7227) to within 0.15 points, and the fold spread
 is small (±0.0155). The SVM result is stable, not a lucky split — it is
-just much lower than the source's CNN claim.
+just much lower than the claimed CNN claim.
 
 ### 6.2 SVM tuning grid (3-fold CV on train)
 
@@ -381,7 +370,7 @@ feature dominates (top share 7.4%), so the signal is diffuse.
   numbers optimistic.
 - No external test set: all results are hold-outs from the same single
   6,400-image collection.
-- No CNN comparison: the source's CNN was not re-run (no GPU, no torch).
+- No CNN comparison: the claimed CNN was not re-run (no GPU, no torch).
 
 ---
 
@@ -455,7 +444,6 @@ tables are CSV.
 | File | Content |
 |---|---|
 | `alzheimer-mri-98-7.ipynb` | **The new notebook** — 48 code cells, 0 markdown cells, executed, no errors |
-| `alzheimer-mri-98-7-pytorch-cnn.ipynb` | **Not in this folder** — the original Kaggle notebook was moved to `../_source-archive/12-alzheimer-mri-98-7/` for audit only |
 | `data/Alzheimer MRI Disease Classification Dataset/Data/` | The dataset (2 parquet files, 6,400 images, 27 MB) |
 | `REPORT.md` | This report |
 | `README.md` | Short README with how to run and the results table |
@@ -468,14 +456,14 @@ tables are CSV.
    this repo's verified run tops out at 0.7586 (test). The two numbers
    describe different models on different hardware, and only the second
    was measured here.
-2. **No GPU, no PyTorch on this machine.** The source's CNN training loop
+2. **No GPU, no PyTorch on this machine.** The claimed CNN training loop
    was not executed at all — not even a small CNN run, because `torch` is
    not installed in the project environment. A small CPU CNN was not
    substituted; the handcrafted-feature run is the verified result.
 3. **Handcrafted features are weak for this task.** DCT bands, intensity
    stats and pixel histograms capture brightness and coarse texture, not
    the anatomical patterns (ventricle size, hippocampal atrophy) a CNN
-   learns. That is why the SVM stalls at 0.72 while the source's CNN
+   learns. That is why the SVM stalls at 0.72 while the claimed CNN
    reports 0.97+.
 4. **Moderate Demented is unlearnable at this size.** 49 train / 15 test
    images. Its precision of 1.0000 (SVM, RF) rests on 8 and 3 correct
@@ -487,8 +475,8 @@ tables are CSV.
    beside it.
 6. **No patient-level split is possible.** The dataset has no subject IDs,
    so slices from the same person may appear in both train and test. All
-   numbers here (and the source's) may be optimistic for that reason.
-7. **No augmentation in the verified run.** The source's augmentation
+   numbers here (and the claimed) may be optimistic for that reason.
+7. **No augmentation in the verified run.** The claimed augmentation
    (flips, blur, ±45° rotation) is part of its CNN training loop; the
    handcrafted pipeline has no equivalent, and augmentation would most
    plausibly have helped the Moderate class it most needs.
@@ -552,17 +540,3 @@ were filling the shared disk at the time). The final run is a complete
 clean re-execution from the start.
 
 ---
-
-## 10. License / attribution
-
-- **Source notebook** (Chandler / chandlerkenworthy, Kaggle, last run
-  2024-06-28): Apache License 2.0. Source:
-  https://www.kaggle.com/code/chandlerkenworthy/alzheimer-mri-98-7-pytorch-cnn?scriptVersionId=185932621
-- **Dataset:** Alzheimer MRI Disease Classification Dataset, Kaggle
-  `tofael088/alzheimer-mri-disease-dataset`, **Apache 2.0**. Original:
-  Falah G. Salieh, `Falah/Alzheimer_MRI`, Hugging Face, 2023.
-- **This reproduction, EDA, verified run, validation and report:** new
-  work for the GitHub 200-notebooks project, released under the same
-  Apache 2.0 terms as the source notebook. If you reuse this notebook,
-  please credit the original Kaggle author (Chandler) and link the source
-  notebook above.

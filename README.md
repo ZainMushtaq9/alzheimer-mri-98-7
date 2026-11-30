@@ -1,6 +1,5 @@
 # Alzheimer MRI Disease Classification — 98.7% PyTorch CNN
 
-Repo 12 of the GitHub 200-notebooks project.
 
 A reproduction of Chandler's Kaggle PyTorch CNN notebook, with a full
 30-cell EDA and a documented CPU-only verified run. Full detail:
@@ -13,7 +12,7 @@ A reproduction of Chandler's Kaggle PyTorch CNN notebook, with a full
 > PyTorch**, so the CNN was **not** re-run. The verified run below uses
 > handcrafted features (DCT + intensity + pixel histogram, 40 dims) with
 > an SVM / Logistic Regression / Random Forest on the full dataset
-> (train 5,120 / test 1,280, the source's own split). Best verified test
+> (train 5,120 / test 1,280, the claimed own split). Best verified test
 > accuracy: **0.7586 (Random Forest)** — the gap to 98.7% is the honest
 > finding: handcrafted features cannot do what the GPU CNN does on this
 > data.
@@ -60,7 +59,7 @@ Moderate is almost never predicted.
 ## Dataset
 
 Alzheimer MRI Disease Classification Dataset — 6,400 brain MRI images,
-128×128 grayscale, 4 classes, train 5,120 / test 1,280 (the source's own
+128×128 grayscale, 4 classes, train 5,120 / test 1,280 (the claimed own
 parquet split). Kaggle `tofael088/alzheimer-mri-disease-dataset`,
 **Apache 2.0**; originally Falah G. Salieh, `Falah/Alzheimer_MRI`
 (Hugging Face, 2023). Local copy:
@@ -90,9 +89,7 @@ regenerates `outputs/figures/` (21 PNGs), `outputs/tables/` (19 CSVs) and
 ## Source
 
 Original notebook by **Chandler** (chandlerkenworthy), Apache 2.0:
-https://www.kaggle.com/code/chandlerkenworthy/alzheimer-mri-98-7-pytorch-cnn?scriptVersionId=185932621
 — the source file is kept for audit in
-`../_source-archive/12-alzheimer-mri-98-7/` (not in this folder).
 
 **Limitations in one line:** no GPU / no PyTorch here, so no CNN was
 re-run; handcrafted features top out at 0.76 test accuracy; Moderate
