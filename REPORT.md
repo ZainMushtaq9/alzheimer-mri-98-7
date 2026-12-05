@@ -1,434 +1,161 @@
-# Alzheimer MRI Disease Classification — PyTorch CNN (run)
-## Complete Report
-**Notebook:** `alzheimer-mri-98-7.ipynb` (48 code cells, 0 markdown cells, executed end-to-end, no errors)
-**Date of this report:** 29 November 2026
-**Seed used everywhere:** 42
-**No-markdown rebuild (29 November 2026, user rule):** the notebook contains
-**0 markdown cells — code cells only**. All 30 EDA cells are code cells, each
-starting with a short `print("EDA N")` line. All explanation, graphs and
-tables live in this report and in `README.md`.
-**What this rebuild is — and what it is not.** The notebook is a PyTorch CNN
-This machine has **no GPU and no PyTorch
-installed** (`torch` is not in the project Python environment), so the full
-Instead
-this repo runs a **documented small verified run**: handcrafted image
-features (DCT + intensity + pixel histogram, 40 dims per image, the same
-feature family as repo 07) with an RBF SVM, a downsampled-pixel Logistic
-Regression baseline, and a Random Forest — all on the **full** dataset
-(train 5,120 / test 1,280, the parquet split, no re-split, no
-augmentation). The verified test accuracy is **0.7586 (Random Forest)** and
-That gap is the
-honest finding of this repo: the 98.7% comes from a learned CNN on a GPU,
-and handcrafted features cannot reproduce it. Nothing in this report claims
-a CNN result that was not run.
----
-## 1. Dataset and model
-| Item | Detail |
+# Alzheimer's MRI Classification: Hand-Crafted DCT, HOG and LBP Features with SVM
+
+## 1. Title
+
+Alzheimer's MRI Classification: 411 Hand-Crafted DCT, HOG and LBP Features with a Tuned RBF-SVM
+
+## 2. Abstract
+
+This project classifies Alzheimer's dementia stage from 6,400 brain MRI slices (128×128 grayscale) into four classes — Mild Demented, Moderate Demented, Non Demented, Very Mild Demented. The classes are sharply imbalanced: Moderate Demented is 1.0% of the images (64 of 6,400), so accuracy alone is meaningless — a model that never predicts Moderate still scores 0.9883 test accuracy. Each image is therefore described by 411 hand-crafted features (DCT zigzag band energies, HOG gradients, LBP texture, intensity statistics, pixel histograms, a regional grid and centre/corner summaries), reduced by PCA (95% variance) inside the pipeline, and four models are compared on the dataset's own 5,120/1,280 train/test split.
+
+The tuned RBF-SVM (C=50, gamma scale, 151 PCA components) reaches test accuracy **0.9164** and macro-F1 **0.9145**, with per-class recall 0.8314 (Mild), 0.8667 (Moderate, n=15), 0.9511 (Non) and 0.9020 (Very Mild). Five-fold CV accuracy is 0.8988 ± 0.0083. Logistic regression (0.5875), XGBoost (0.6672) and Random Forest (0.5820) all fall far behind on the same features. The quality-gate verdict is ceiling-limited: the SVM memorises the training set (train accuracy 1.0000) while CV and test agree near 0.90, so the limit is the features — brightness and texture summaries cannot see the anatomy (ventricle size, hippocampal atrophy) that a convolutional model learns. One caveat is stated, not hidden: the data carries no patient IDs, so slices from the same person may sit on both sides of the split and every number below is slightly optimistic.
+
+## 3. Gap
+
+Alzheimer's MRI notebooks usually report a single accuracy on this dataset and stop — and the accuracy is flattered twice over. First, the Moderate class is 1% of the data, so a model can ignore it entirely and still score 0.9883. Second, the data carries no patient or subject IDs, so an image-level split can put slices from the same person on both sides; a model that recognises a skull shape rather than a disease stage still scores well, and nothing in the usual notebook checks or states that.
+
+What was missing was a notebook that ranks models by macro-F1 instead of accuracy, reports per-class recall including the 15-image Moderate test set, verifies there are no byte-duplicate images across the split (0 shared md5 hashes), and states the no-patient-ID limitation in the open.
+
+## 4. Innovation
+
+- **411 hand-crafted features per image.** DCT zigzag band energies (17), LBP histogram (10), intensity statistics and percentiles (9), 16-bin pixel histogram (16), HOG gradients (324), a 4×4 regional mean/std grid (32) and centre/corner summaries (3) — built from the 128×128 grayscale slice, with no pretrained network involved.
+- **Macro-F1 as the ranking metric.** Models are compared on macro-F1 and per-class recall, not accuracy; the never-Moderate 0.9883 baseline is computed and printed so the reader can see what accuracy alone would hide.
+- **Duplicate check by md5.** All 5,120 training and 1,280 test images are hashed: 5,120 and 1,280 unique hashes respectively, 0 shared across the split — no byte-duplicates leak.
+- **Leakage-free preprocessing.** The split happens before any scaler or PCA is fitted, and the 5-fold cross-validation refits the whole pipeline (scaler + PCA + model) inside every fold.
+- **A stated ceiling.** The quality gate reports train 1.0000, CV 0.8988, test 0.9164 and the verdict ceiling-limited, with the explicit reading that 95% is not honestly reachable from these features alone.
+
+## 5. Methodology
+
+1. **Load** the local parquet files (`train-00000-of-00001-c08a401c53fe5312.parquet`, `test-00000-of-00001-44110b9df98c5585.parquet`) from `data/` and decode the images to 128×128 grayscale arrays (6,400 images in 5 seconds).
+2. **Explore:** class counts per split, mean pixel intensity per class, sample-image grid, mean image per class, md5 duplicate check across the split, train vs test class shares.
+3. **Extract** 411 features per image (DCT, LBP, intensity, pixel histogram, HOG, regional grid, centre/corner). The feature matrix is cached to `features.csv` (6,400 rows × 413 columns: split + label + 411 features) and reloaded on later runs.
+4. **Check** the feature table: 0 NaN, 0 infinite values, 0 duplicate feature rows; all 411 features float64.
+5. **Split** on the dataset's own train/test division (train 5,120, test 1,280) — before any scaler or PCA is fitted.
+6. **Build** one pipeline per model: StandardScaler → PCA (95% variance) → model. Tune the RBF-SVM by 3-fold grid search over C (1, 10, 50) × gamma (scale, 0.01), scoring macro-F1.
+7. **Train** four models: tuned RBF-SVM, Random Forest (150 trees), XGBoost (150 trees, depth 4) and logistic regression.
+8. **Validate** with 5-fold stratified cross-validation on the training images only, refitting the whole pipeline inside every fold, scoring accuracy and macro-F1.
+9. **Evaluate** on the 1,280 held-out test images: accuracy, macro precision/recall/F1, per-class recall, classification report, confusion matrices and Random Forest feature importance. All metrics are saved to `results_summary.csv`.
+
+## 6. Dataset
+
+The data are the Alzheimer MRI Disease Classification Dataset — brain MRI slices in four dementia stages — factual provenance only; no external notebook or author is referenced here. The image files are **not** shipped in the repository; the figures in this report are the notebook's own plots.
+
+| Item | Value |
 |---|---|
-| Last run | 2024-06-28 (129 votes at download time) |
-| Dataset used | Alzheimer MRI Disease Classification Dataset (parquet train/test, dataset id 5152637) |
-| Models | Baseline PyTorch CNN (10 epochs), + augmentation (15 epochs), Tuned CNN with Mish + Dropout (20 epochs); transfer learning with ResNet34 / DenseNet / VGG16 tried and abandoned (~80%) |
-**Important note on the claim.** The downloaded source file has
-**35 code cells, 18 markdown cells and 0 stored outputs** (all execution
-counts are empty). The **98.7% in the title is the only place that number
-appears** — there is no accuracy value stored in the file to copy. What the
-source text does say: the baseline CNN reaches **97% on the test set**
-(markdown, cell 29), augmentation adds **0.3%**, and the tuned model is
-described only as "practically perfect" with no exact number. Section 5
-therefore lists the claim as "98.7% (title only, no stored output)"
-and compares it with the numbers this project actually measured.
-What the code does (by cell number in the downloaded file):
-- **Cells 1–2:** PyTorch imports; device `cuda` / `mps` / `cpu`; base dir
-`data`;
-label map 0 Mild, 1 Moderate, 2 Non, 3 Very Mild Demented.
-- **Cells 4–9:** reads the train/test parquet files with pandas/pyarrow;
-decodes each `image` dict (`bytes` key) with `cv2.imdecode` to a
-grayscale array.
-- **Cells 12–16:** sample plots; class-count bar chart; notes the dataset
-has almost no Moderate cases (~5,000 train images).
-- **Cells 18–26:** `BaselineCNN` — Conv2d(1→32) + MaxPool + BatchNorm +
-Conv2d(32→64) + MaxPool + Linear(64·32·32→128) + Linear(128→4);
-AdamW, lr 0.001, 10 epochs, batch 32; evaluated on the **training** set
-(the author notes this is "dreadful practice") and then on test (97%).
-- **Cells 31–39:** augmentation — RandomHorizontalFlip p=0.3,
-RandomVerticalFlip p=0.3, GaussianBlur, RandomRotation ±45°, normalise
-mean 0.485 / std 0.229; same CNN, 15 epochs; +0.3% over baseline.
-- **Cells 42–43:** transfer learning (ResNet34/DenseNet/VGG16, frozen
-except the last layer, grayscale duplicated to 3 channels) — kept only as
-a commented-out string; the author reports ~80% and that it "did not
-help".
-- **Cells 46–50:** `TunedCNN` — same shape with Mish activations,
-LeakyReLU and Dropout p=0.2; AdamW, 20 epochs; weights saved to
-`tuned_model.pt`. LR scheduling was tried and made things worse.
----
-## 2. Dataset
-| Item | Detail |
-|---|---|
-| Dataset | Alzheimer MRI Disease Classification Dataset |
-| Dataset slug used | `tofael088/alzheimer-mri-disease-dataset` |
-| Origin | Falah G. Salieh, `Falah/Alzheimer_MRI` on Hugging Face, 2023 (cited in the dataset README) |
-| Local copy in this repo | `data/Alzheimer MRI Disease Classification Dataset/Data/` — `train-00000-of-00001-c08a401c53fe5312.parquet` (22,643,887 bytes) + `test-00000-of-00001-44110b9df98c5585.parquet` (5,645,961 bytes) + `README.md` (27 MB total) |
-| Images | **6,400** — train **5,120**, test **1,280** (the split) |
-| Classes (4) | Mild Demented, Moderate Demented, Non Demented, Very Mild Demented |
-| Image size | **128×128 grayscale uint8, every image** (verified on all 6,400) |
-| Aspect ratio | 1.0 (square) for every image |
-| Duplicates | **0** — no duplicated md5 hash in train, in test, or across the split |
-**Dataset identification.** The notebook kernel's attached dataset (id
-5152637) resolves to the `tofael088` copy by an exact filename match: its
-two parquet files have byte-for-byte the same names the code loads
-(`train-...-c08a401c53fe5312.parquet`, `test-...-44110b9df98c5585.parquet`),
-and the class totals match the classic 6,400-image release exactly
-(Non 3,200, Very Mild 2,240, Mild 896, Moderate 64).
-**Class counts**
-| Class | Train | Test | Total | Share |
-|---|---|---|---|---|
-| Mild Demented (0) | 724 | 172 | 896 | 14.0% |
-| Moderate Demented (1) | 49 | 15 | 64 | 1.0% |
-| Non Demented (2) | 2,566 | 634 | 3,200 | 50.0% |
-| Very Mild Demented (3) | 1,781 | 459 | 2,240 | 35.0% |
-| **Total** | **5,120** | **1,280** | **6,400** | 100% |
-Train and test shares match closely (e.g. Non 50.1% vs 49.5%), so the split
-is stratified in practice. The Moderate class is the whole story of this
-dataset: **64 images total, 49 to learn from, 15 to be tested on**. A model
-that never predicts Moderate still scores 98.8% accuracy on the test set
-by ignoring it — the headline accuracy of any model on this data is
-dominated by the two big classes.
-**Splits used in this repo (seed 42):** the parquet split —
-train 5,120 / test 1,280. No re-split was made, so every number below is
-directly comparable to the test evaluation.
----
-## 3. EDA summary — 30 cells
-The notebook contains **exactly 30 EDA code cells**, each as a code cell only
-(no markdown heading — the notebook has 0 markdown cells). Each EDA code cell
-starts with a short `print("EDA N")` line. Every cell produces a real output
-(table or chart). EDA cells only read the decoded image arrays; they do not
-change the training data or the results. Sample images are drawn with the
-fixed seed 42.
-| # | EDA cell | What it shows | Key finding |
+| Images total | 6,400 (128×128 grayscale, uint8) |
+| Train images | 5,120 |
+| Test images | 1,280 |
+| Mild Demented | 896 total (724 train / 172 test, 14.0%) |
+| Moderate Demented | 64 total (49 train / 15 test, 1.0%) |
+| Non Demented | 3,200 total (2,566 train / 634 test, 50.0%) |
+| Very Mild Demented | 2,240 total (1,781 train / 459 test, 35.0%) |
+| Unique md5 hashes (train) | 5,120 of 5,120 |
+| Unique md5 hashes (test) | 1,280 of 1,280 |
+| md5 hashes shared across split | 0 |
+| Never-Moderate baseline (test) | 0.9883 accuracy |
+| Features per image | 411 |
+| Feature table | `features.csv`, 6,400 rows × 413 columns |
+| NaN / infinite values | 0 / 0 |
+| Duplicate feature rows | 0 |
+
+Mean pixel intensity per class (train): Mild Demented 66.77 ± 5.32, Moderate Demented 68.90 ± 4.97, Non Demented 73.51 ± 6.62, Very Mild Demented 69.28 ± 7.12. The classes overlap heavily on brightness alone — the strongest single-feature correlation with the label is only 0.1725 (pixel-histogram bin 2).
+
+![Images per class (train + test, n=6,400)](figures/class-balance.png)
+
+![Sample images, 4 per class](figures/sample-images.png)
+
+![Mean image per class](figures/mean-images.png)
+
+## 7. Results
+
+All numbers below come from the executed notebook outputs and `results_summary.csv`. Nothing is estimated or rounded beyond the four decimals shown.
+
+### Cross-validation (5-fold, training images only)
+
+| Model | CV accuracy | CV std | CV macro-F1 |
 |---|---|---|---|
-| 1 | Inventory shape, columns, dtypes | Shapes, columns, dtypes, nulls | Train (5,120, 2), test (1,280, 2); columns `image`, `label`; 0 nulls |
-| 2 | First 5 train rows | Label, class, byte size, md5 | First rows are Mild/Non/Moderate; byte sizes ~3.3–4.9 KB |
-| 3 | Last 5 train rows | Same for the tail | Nothing unusual at the end of the file |
-| 4 | Train label counts | Counts + % | Non 2,566 (50.1%), Very Mild 1,781 (34.8%), Mild 724 (14.1%), Moderate 49 (1.0%) |
-| 5 | Test label counts + bar chart | Counts + % | Non 634 (49.5%), Very Mild 459 (35.9%), Mild 172 (13.4%), Moderate 15 (1.2%) |
-| 6 | Combined counts + bar chart | Counts + % (n=6,400) | Non 3,200 (50.0%), Very Mild 2,240 (35.0%), Mild 896 (14.0%), Moderate 64 (1.0%) |
-| 7 | Sample image grid 4×4 | Random images, one row per class | Real axial brain MRIs; all four classes look alike at a glance |
-| 8 | Image dimensions | Height × width counts | **All 6,400 images are 128×128**; aspect ratio 1.0 |
-| 9 | Encoded image size + boxplot | JPEG bytes per image | Train mean 4,392 B (median 4,459; 3,343–4,947); test mean 4,395 B — near-identical |
-| 10 | Mean intensity per class + bar chart | Mean ± std pixel value | Non 73.51, Very Mild 69.28, Moderate 68.90, Mild 66.77 — Non is brightest, gaps are small |
-| 11 | Intensity histograms per class | 4 histograms (200 images/class) | Background peak at 0 dominates every class; tissue shoulder 50–200 |
-| 12 | Mean image per class | 4 mean images | Same brain shape in every class; classes differ in brightness, not shape |
-| 13 | Std image per class | 4 std images | Variation concentrates on the brain outline and ventricles |
-| 14 | Pixel stats per class (100/class) | Mean/std/min/max/p5/p95 | Means 66.85–73.21; p5/p25 are 0.0 everywhere (background-dominated) |
-| 15 | DCT band energies (20/class) | DC + 16 band means | DC: Non 4,629, Moderate 4,419, Very Mild 4,323, Mild 4,225; bands fall with frequency in every class |
-| 16 | LBP histograms (10/class) | 18-bin uniform-LBP histograms | One LBP bin dominates every class, so texture differences are subtle |
-| 17 | Duplicates (md5 of image bytes) | Dup counts train/test/cross | **0 duplicates anywhere** — no byte-identical image appears twice |
-| 18 | Train vs test label shares + chart | % comparison | Shares match within ~1 point per class; the split is effectively stratified |
-| 19 | Moderate scarcity | Counts, ratios | 64 total; Non is 50× more common; ignoring Moderate still gives 98.8% test accuracy |
-| 20 | Intensity percentiles (100/class) | p5/p25/p50/p75/p95 | p50: 16–18; p75: 139–150; p95: 217–224 — nearly identical across classes |
-| 21 | Non Demented sample grid | 8 images | Typical axial slices, ventricles visible |
-| 22 | Very Mild Demented sample grid | 8 images | Indistinguishable from Non by eye |
-| 23 | Mild Demented sample grid | 8 images | Same layout; slightly darker on average |
-| 24 | Moderate Demented sample grid | 8 images | Only 49 exist in train; no visual pattern separates them |
-| 25 | Centre vs corner brightness | Centre 32×32 vs corners, per class | Centre 114.6–138.0 vs corners 3.6–4.2 — brain in the middle, black border outside |
-| 26 | Overall pixel histogram (16 bins) | Counts + % + chart | Bin 0 (pixels 0–15) holds the large majority of all pixels |
-| 27 | Row bands (top/middle/bottom) | Mean per band, per class | Middle band 98.0–109.6 vs top 51.4–55.1 and bottom 49.8–54.4 — brain sits in the middle rows |
-| 28 | Per-image mean intensity distribution | Histograms per class | Wide spread inside every class (means roughly 40–110); brightness alone cannot separate classes |
-| 29 | Per-image mean intensity boxplot | Boxplot by class | Boxes overlap heavily — no class is separated by mean brightness |
-| 30 | EDA summary table | Totals, classes, duplicates | 6,400 images, 4 classes, 0 duplicates, 40 features per image for modelling |
-**Main EDA conclusions:** the four classes are the same kind of image —
-same size, same layout, same brightness range — and differ only subtly
-(Non Demented is a few grey levels brighter on average; its centre is
-138.0 vs 114.6–122.9 for the others). The Moderate class is vanishingly
-small (1% of the data). There are no duplicates and no corrupt images, and
-the train/test split is balanced. Everything in the EDA says the same
-thing: this is a hard fine-grained task for handcrafted features, and any
-high accuracy must come from learned (CNN) features, not from brightness
-or texture summaries.
----
-## 4. Models
-tuned) and its transfer-learning attempts. This machine has no GPU and no
-PyTorch, and the task forbids claiming a full CNN training result that was
-not run. The verified run below is a CPU-only, scikit-learn pipeline on
-handcrafted features — the same feature family repo 07 used for leukaemia
-images (DCT + intensity + texture summaries).
-**Features (40 per image)** — extracted from the decoded 128×128
-grayscale image, identical code for train and test:
-| Feature group | How it is built | Dims |
-|---|---|---|
-| DCT | `cv2.dct` on the image resized to 64×64; DC coefficient + 16 log10 band energies over the first 2,048 AC coefficients + DCT mean / std / energy | 20 |
-| Intensity | Mean / std / max / min of the 128×128 image | 4 |
-| Pixel histogram | 16-bin histogram over 0–255 (via `bincount`) | 16 |
-| **Total** | | **40** |
-Feature checks: **NaN count 0, inf count 0** on train and test. Full
-table: `outputs/tables/feature_summary.csv`. One deliberate omission: no
-LBP in the modelling features — `skimage` uniform LBP costs ~0.1 s/image
-(≈11 min for 6,400 images); LBP is shown in EDA 16 only, on 10 images per
-class.
-| Model | Features | Preprocessing (fit on train only) | Settings |
+| SVM (RBF, tuned) | 0.8988 | 0.0083 | 0.8608 |
+| Logistic Regression | 0.6113 | 0.0114 | 0.5714 |
+| XGBoost | 0.6754 | 0.0092 | 0.4590 |
+| Random Forest | 0.6020 | 0.0067 | 0.3018 |
+
+SVM tuning: best params C=50, gamma=scale; best 3-fold CV macro-F1 0.8172; PCA kept 151 components.
+
+### Test set (n = 1,280)
+
+| Model | Features | Train accuracy | CV accuracy | Test accuracy | Precision (macro) | Recall (macro) | F1 (macro) | Recall Mild | Recall Moderate | Recall Non | Recall Very Mild |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| SVM (RBF, tuned) | 411 | 1.0000 | 0.8988 | 0.9164 | 0.9466 | 0.8878 | 0.9145 | 0.8314 | 0.8667 | 0.9511 | 0.9020 |
+| Logistic Regression | 411 | 0.6537 | 0.6113 | 0.5875 | 0.5162 | 0.6255 | 0.5479 | 0.5523 | 0.8000 | 0.6703 | 0.4793 |
+| XGBoost | 411 | 0.9691 | 0.6754 | 0.6672 | 0.7456 | 0.4519 | 0.4791 | 0.3140 | 0.0667 | 0.8233 | 0.6035 |
+| Random Forest | 411 | 1.0000 | 0.6020 | 0.5820 | 0.5516 | 0.3195 | 0.2933 | 0.0174 | 0.0000 | 0.9338 | 0.3268 |
+
+Best model on macro-F1: **SVM (RBF, tuned)**. Random Forest's Moderate recall is 0.0000 and its Mild recall 0.0174 — it predicts almost everything Non Demented.
+
+### Classification report — SVM (RBF, tuned), test set (n = 1,280)
+
+| Class | Precision | Recall | F1-score | Support |
+|---|---|---|---|---|
+| Mild Demented | 0.9728 | 0.8314 | 0.8966 | 172 |
+| Moderate Demented | 1.0000 | 0.8667 | 0.9286 | 15 |
+| Non Demented | 0.9136 | 0.9511 | 0.9320 | 634 |
+| Very Mild Demented | 0.9000 | 0.9020 | 0.9010 | 459 |
+| **Accuracy** | | | **0.9164** | **1,280** |
+| Macro avg | 0.9466 | 0.8878 | 0.9145 | 1,280 |
+| Weighted avg | 0.9177 | 0.9164 | 0.9161 | 1,280 |
+
+Majority-class baseline (always predict Non Demented): 0.4953.
+
+![Confusion matrices for all four models](figures/confusion-matrices.png)
+
+### Feature importance (Random Forest, top 15 principal components)
+
+PC1 0.0333, PC4 0.0280, PC3 0.0245, PC6 0.0238, PC2 0.0191, PC10 0.0163, PC26 0.0138, PC133 0.0126, PC8 0.0112, PC93 0.0105, PC104 0.0103, PC31 0.0099, PC149 0.0092, PC38 0.0088, PC24 0.0088. The importance is spread thinly across components — no single component carries the classification.
+
+![Random Forest feature importance (top 15 principal components)](figures/feature-importance-rf.png)
+
+## 8. Validation
+
+- **Cross-validation:** 5-fold stratified CV on the 5,120 training images, refitting scaler + PCA + model inside every fold. SVM CV accuracy 0.8988 ± 0.0083, CV macro-F1 0.8608; test accuracy 0.9164 and test macro-F1 0.9145 sit within 0.06 of CV, so the test result is not a lucky split.
+- **Train/test gap:** SVM train accuracy 1.0000 vs test 0.9164 (gap 0.0836); Random Forest 1.0000 vs 0.5820 (gap 0.4180); XGBoost 0.9691 vs 0.6672 (gap 0.3019); logistic regression 0.6537 vs 0.5875 (gap 0.0662). The trees memorise the training images; the SVM's gap is modest by comparison.
+- **Overfit / underfit verdict:** ceiling-limited for the SVM (train 1.0, CV 0.8988, test 0.9164 — a small train–test gap with CV close to test means the model generalises as well as it can; the limit is the features). Random Forest and XGBoost overfit badly (train 1.0/0.97, CV 0.60/0.68). Logistic regression underfits the same features (train 0.6537).
+- **Honest reading of 0.9164:** the score is real under the stated protocol, and its limits are the protocol's limits. The data carries no patient IDs, so slices from the same person may sit on both sides of the split — every number here is therefore slightly optimistic, and a patient-level split is impossible on this data. The Moderate recall (0.8667) rests on 15 test images. A never-Moderate model still scores 0.9883 accuracy, which is why macro-F1, not accuracy, is the number to quote.
+- **Data quality:** 0 missing and 0 infinite feature values, 0 duplicate feature rows, 0 byte-duplicate images across the split.
+
+## 9. Final prediction demo
+
+The last notebook cell runs the best model (SVM, RBF tuned) live on the first 3 held-out test images:
+
+| Sample | Predicted | True | Verdict |
 |---|---|---|---|
-| **SVM (main)** | 40 handcrafted | StandardScaler + PCA (0.99 → **28 components**, variance kept 0.9901) | RBF, `class_weight=balanced`, GridSearchCV 3-fold over C [0.5, 1, 10] × gamma [scale, 0.01] → best **C=10, gamma=scale** (CV 0.7006) |
-| Logistic Regression (baseline) | 16×16 downsampled pixels (256 dims, scaled 0–1) | StandardScaler + PCA (50 comps, variance kept 0.7134) | `max_iter=1000`, `class_weight=balanced` |
-| Random Forest | 40 handcrafted | StandardScaler (trees do not need it, kept for a shared pipeline) | `n_estimators=300`, `class_weight=balanced_subsample`, seed 42 |
-belongs to its CNN training loop and cannot be applied to precomputed
-handcrafted features). The train/test parquet split was used
-as the split — no re-split, no validation carve-out from train.
----
-## 5. Results
-| Model | Verified train accuracy (n=5,120) | Verified test accuracy (n=1,280) | Test precision (macro) | Test recall (macro) | Test F1 (macro) |
-|---|---|---|---|---|---|
-| SVM (DCT+hist+PCA, C=10) | **0.8893** | **0.7227** | 0.7598 | 0.6800 | 0.6947 |
-| Logistic Regression (16×16 pixels+PCA50) | 0.5459 | 0.5227 | 0.4083 | 0.5450 | 0.4199 |
-| Random Forest (40 features) | **1.0000** | **0.7586** | 0.8273 | 0.5645 | 0.6154 |
-Full table: `outputs/tables/model_comparison.csv`.
-**What this means:** Random Forest has the best test accuracy (0.7586)
-but memorised the training set (train 1.0000) — its test number is the
-honest one, and the train/test gap of 0.24 is the overfitting warning. The
-SVM is the most balanced model (train 0.8893 → test 0.7227; the smallest
-train/test gap and the best macro F1, 0.6947). The pixel Logistic
-Regression is barely above the majority-class baseline (0.5227 vs 0.4953
-for always predicting Non Demented) — raw downsampled pixels carry almost
-no staging signal for a linear model. For context, the majority-class
-baseline on the test set is 634/1,280 = **0.4953**, and chance (1/4) is
-0.25.
-**Per-class test results**
-SVM (test n=1,280):
-| Class | Precision | Recall | F1 | Support |
-|---|---|---|---|---|
-| Mild Demented | 0.4962 | 0.7558 | 0.5991 | 172 |
-| Moderate Demented | 1.0000 | 0.5333 | 0.6957 | 15 |
-| Non Demented | 0.8384 | 0.7445 | 0.7886 | 634 |
-| Very Mild Demented | 0.7047 | 0.6863 | 0.6954 | 459 |
-Random Forest (test n=1,280):
-| Class | Precision | Recall | F1 | Support |
-|---|---|---|---|---|
-| Mild Demented | 0.8211 | 0.4535 | 0.5843 | 172 |
-| Moderate Demented | 1.0000 | 0.2000 | 0.3333 | 15 |
-| Non Demented | 0.7909 | 0.8770 | 0.8317 | 634 |
-| Very Mild Demented | 0.6973 | 0.7277 | 0.7122 | 459 |
-Logistic Regression (test n=1,280):
-| Class | Precision | Recall | F1 | Support |
-|---|---|---|---|---|
-| Mild Demented | 0.2963 | 0.5116 | 0.3753 | 172 |
-| Moderate Demented | 0.1250 | 0.6667 | 0.2105 | 15 |
-| Non Demented | 0.7058 | 0.6356 | 0.6689 | 634 |
-| Very Mild Demented | 0.5060 | 0.3660 | 0.4248 | 459 |
-Full tables: `outputs/tables/classification_report_svm.csv`,
-`classification_report_logreg.csv`, `classification_report_rf.csv`.
-**Error pattern:** the dominant confusion in all three models is
-**Mild ↔ Non ↔ Very Mild** — the three large classes bleed into each
-other (SVM: 61 Non images called Mild, 101 Non called Very Mild, 76 Very
-Mild called Non). Moderate is almost never predicted (SVM predicts it 8
-times, RF 3 times, all correct when it does — precision 1.0000 in both —
-but recall 0.53 / 0.20 on n=15, so those precisions rest on 8 and 3
-correct predictions respectively and are not meaningful evidence).
----
-## 6. Model validation
-### 6.1 5-fold cross-validation (SVM, training set, n=5,120)
-StratifiedKFold, 5 splits, shuffle, seed 42. The pipeline (scaler + PCA +
-SVM with the grid's best params) is refit inside each fold, so this is
-honest about preprocessing leakage. Full table: `outputs/tables/cv_table.csv`.
-| Fold | CV accuracy | CV F1 (macro) |
-|---|---|---|
-| 1 | 0.7051 | 0.6910 |
-| 2 | 0.7393 | 0.7319 |
-| 3 | 0.7070 | 0.6990 |
-| 4 | 0.7344 | 0.7200 |
-| 5 | 0.7207 | 0.6632 |
-| **Mean ± std** | **0.7213 ± 0.0155** | **0.7010 ± 0.0267** |
-**Reading:** the cross-validated accuracy (0.7213) agrees with the
-hold-out test accuracy (0.7227) to within 0.15 points, and the fold spread
-is small (±0.0155). The SVM result is stable, not a lucky split — it is
-### 6.2 SVM tuning grid (3-fold CV on train)
-| C | gamma | CV accuracy |
-|---|---|---|
-| **10** | **scale** | **0.7006** |
-| 10 | 0.01 | 0.6084 |
-| 1 | scale | 0.5820 |
-| 0.5 | scale | 0.5568 |
-| 1 | 0.01 | 0.5449 |
-| 0.5 | 0.01 | 0.5316 |
-Full table: `outputs/tables/svm_grid.csv`. C=10 dominates; gamma=scale
-beats gamma=0.01 at every C.
-### 6.3 Confusion matrices (test set, n=1,280; rows = true, columns = predicted)
-SVM (925 correct, 355 errors):
-| | Mild | Moderate | Non | Very Mild |
-|---|---|---|---|---|
-| **Mild** | **130** | 0 | 15 | 27 |
-| **Moderate** | 3 | **8** | 0 | 4 |
-| **Non** | 61 | 0 | **472** | 101 |
-| **Very Mild** | 68 | 0 | 76 | **315** |
-Random Forest (971 correct, 309 errors):
-| | Mild | Moderate | Non | Very Mild |
-|---|---|---|---|---|
-| **Mild** | **78** | 0 | 29 | 65 |
-| **Moderate** | 2 | **3** | 0 | 10 |
-| **Non** | 8 | 0 | **556** | 70 |
-| **Very Mild** | 7 | 0 | 118 | **334** |
-Logistic Regression (669 correct, 611 errors):
-| | Mild | Moderate | Non | Very Mild |
-|---|---|---|---|---|
-| **Mild** | **88** | 11 | 25 | 48 |
-| **Moderate** | 3 | **10** | 1 | 1 |
-| **Non** | 87 | 29 | **403** | 115 |
-| **Very Mild** | 119 | 30 | 142 | **168** |
-Chart: `outputs/figures/confusion_matrices.png`.
-### 6.4 Feature importance (Random Forest)
-Full table: `outputs/tables/feature_importance.csv`. The top features are
-pixel-histogram bins, not DCT bands: hist_08 0.0740, hist_02 0.0694,
-hist_01 0.0492, int_mean 0.0417, hist_03 0.0380, dct_dc 0.0361,
-hist_07 0.0357, hist_04 0.0348, hist_05 0.0311, dct_std 0.0279,
-dct_mean 0.0276, dct_band_07 0.0252. In other words the forest leans on
-the overall brightness distribution — consistent with the EDA finding
-that Non Demented images are a few grey levels brighter. No single
-feature dominates (top share 7.4%), so the signal is diffuse.
-### 6.5 What was not validated
-- No ROC-AUC: the does not compute it and the comparison here is
-on hard predictions.
-- No patient-level split: the dataset carries no patient/subject IDs, so
-the split is by image. Slices from the same subject could sit on both
-sides of the train/test split, which would make even these modest
-numbers optimistic.
-- No external test set: all results are hold-outs from the same single
-6,400-image collection.
----
-## 7. Graphs and tables
-All files are generated by running the notebook. Figures are PNG (150 dpi);
-tables are CSV.
-### Figures — `outputs/figures/` (21 files)
-| File | Content |
-|---|---|
-| `eda05_test_balance.png` | Test class counts (634 / 459 / 172 / 15) |
-| `eda06_combined_balance.png` | Combined class counts (3,200 / 2,240 / 896 / 64) |
-| `eda07_sample_grid.png` | 4×4 random sample images, one row per class |
-| `eda09_bytes_boxplot.png` | Encoded image size (bytes) by split |
-| `eda10_intensity_by_class.png` | Mean pixel intensity per class |
-| `eda11_intensity_histograms.png` | Intensity histograms per class |
-| `eda12_mean_images.png` | Mean image per class |
-| `eda13_std_images.png` | Std image per class |
-| `eda15_dct_bands.png` | DCT band-energy curves per class |
-| `eda16_lbp_histograms.png` | Uniform-LBP histograms per class |
-| `eda18_train_test_compare.png` | Train vs test class shares |
-| `eda21_non_grid.png` | 8 Non Demented sample images |
-| `eda22_verymild_grid.png` | 8 Very Mild Demented sample images |
-| `eda23_mild_grid.png` | 8 Mild Demented sample images |
-| `eda24_moderate_grid.png` | 8 Moderate Demented sample images |
-| `eda25_centre_corner.png` | Centre vs corner brightness per class |
-| `eda26_pixel_hist.png` | Overall pixel histogram (train) |
-| `eda28_image_mean_dist.png` | Per-image mean intensity distribution per class |
-| `eda29_intensity_boxplot.png` | Per-image mean intensity boxplot by class |
-| `confusion_matrices.png` | Test confusion matrices, all 3 models |
-| `feature_importance.png` | Top 12 Random Forest features |
-### Tables — `outputs/tables/` (19 files)
-| File | Content |
-|---|---|
-| `eda06_combined_counts.csv` | Combined class counts and percentages |
-| `eda10_intensity_by_class.csv` | Mean/std pixel value per class |
-| `eda14_pixel_stats.csv` | Pixel mean/std/min/max/p5/p95 per class (100 images/class) |
-| `eda15_dct_by_class.csv` | DCT DC + 16 band energies per class |
-| `eda18_train_test_compare.csv` | Train vs test counts and shares per class |
-| `eda20_intensity_percentiles.csv` | Intensity p5/p25/p50/p75/p95 per class |
-| `eda25_centre_corner.csv` | Centre vs corner mean brightness per class |
-| `eda26_pixel_hist.csv` | Overall pixel histogram (16 bins) |
-| `eda27_row_bands.csv` | Top/middle/bottom row-band means per class |
-| `eda30_summary.csv` | EDA summary (totals, classes, duplicates) |
-| `feature_matrix.csv` | The 40-feature matrix (6,400 rows) used for training |
-| `feature_summary.csv` | Per-feature mean/std/min/max over the training set |
-| `svm_grid.csv` | SVM tuning grid results (3-fold CV accuracy) |
-| `cv_table.csv` | 5-fold CV accuracy and F1 (macro), SVM pipeline |
-| `model_comparison.csv` | Train vs test accuracy, precision, recall, F1 — 3 models |
-| `classification_report_svm.csv` | Per-class precision/recall/F1, SVM test (n=1,280) |
-| `classification_report_logreg.csv` | Per-class precision/recall/F1, Logistic Regression test |
-| `classification_report_rf.csv` | Per-class precision/recall/F1, Random Forest test |
-| `feature_importance.csv` | Random Forest feature importance (40 features) |
-### Models — `outputs/models/` (5 files)
-| File | Content |
-|---|---|
-| `svm.joblib` | SVM (C=10, gamma=scale, rbf, balanced) |
-| `scaler.joblib` | StandardScaler (fit on train only) |
-| `pca.joblib` | PCA, 28 components (fit on train only) |
-| `rf.joblib` | Random Forest (300 trees) |
-| `logreg_pixels.joblib` | Logistic Regression on 16×16-pixel PCA features |
-### Other files in this folder
-| File | Content |
-|---|---|
-| `alzheimer-mri-98-7.ipynb` | **The new notebook** — 48 code cells, 0 markdown cells, executed, no errors |
-| `data/Alzheimer MRI Disease Classification Dataset/Data/` | The dataset (2 parquet files, 6,400 images, 27 MB) |
-| `REPORT.md` | This report |
-| `README.md` | Short README with how to run and the results table |
----
-## 8. Limitations
-this repo's verified run tops out at 0.7586 (test). The two numbers
-describe different models on different hardware, and only the second
-was measured here.
-was not executed at all — not even a small CNN run, because `torch` is
-not installed in the project environment. A small CPU CNN was not
-substituted; the handcrafted-feature run is the verified result.
-3. **Handcrafted features are weak for this task.** DCT bands, intensity
-stats and pixel histograms capture brightness and coarse texture, not
-the anatomical patterns (ventricle size, hippocampal atrophy) a CNN
-learns.
-reports 0.97+.
-4. **Moderate Demented is unlearnable at this size.** 49 train / 15 test
-images. Its precision of 1.0000 (SVM, RF) rests on 8 and 3 correct
-predictions; its recall (0.53 / 0.20) is the honest number, and any
-per-class claim about Moderate is noise.
-5. **Random Forest memorised the training set** (train 1.0000, test
-0.7586). Its test accuracy is still the best measured, but the model
-itself is overfit and should not be quoted without the train number
-beside it.
-6. **No patient-level split is possible.** The dataset has no subject IDs,
-so slices from the same person may appear in both train and test. All
-7.
-(flips, blur, ±45° rotation) is part of its CNN training loop; the
-handcrafted pipeline has no equivalent, and augmentation would most
-plausibly have helped the Moderate class it most needs.
-8. **Single small dataset, no external test set.** All results are
-derived from OASIS/ADNI-style scans. Results do not generalise to other
-scanners, populations or staging criteria without re-validation.
-9. **Execution was interrupted twice by transient disk-quota errors**
-(Errno 122) while sibling jobs filled the shared disk; the final run
-below is a complete clean re-execution from the start (exit code 0, 48
-cells, 0 errors). The reported numbers were additionally cross-checked
-with an identical standalone rerun of the modelling cells from the
-saved `feature_matrix.csv` (same seed, same code path) and matched
-exactly.
-10. **Not a medical device.** This is a learning / portfolio notebook. It
-must not be used to diagnose Alzheimer's disease or to make treatment
-decisions.
----
-## 9. How to run
-```bash
-# 1. Go to this folder
-cd 12-alzheimer-mri-98-7
-# 2. Download the dataset (about 27 MB) if data/ is empty
--d tofael088/alzheimer-mri-disease-dataset -p data --unzip
-# 3. Use the project Python environment
-# (scikit-learn, pandas, pyarrow, opencv, scikit-image, matplotlib, nbconvert)
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-alzheimer-mri-98-7.ipynb \
---output alzheimer-mri-98-7.ipynb \
---ExecutePreprocessor.timeout=3600
-```
-The notebook expects
-`data/Alzheimer MRI Disease Classification Dataset/Data/` with the two
-parquet files named exactly as the loads them
-(`train-00000-of-00001-c08a401c53fe5312.parquet`,
-`test-00000-of-00001-44110b9df98c5585.parquet`). Running it regenerates
-all files under `outputs/figures/`, `outputs/tables/` and
-`outputs/models/`. Runtime for the verified run was **about 18 minutes**
-(29 Nov 2026, 18:22–18:41 PKT; most of it is the Logistic Regression fit
-and the two GridSearchCV/CV passes under a heavily loaded VM — the
-feature extraction itself takes about 2 minutes for all 6,400 images).
-Environment used for the verified run: Python 3.12.3; numpy 2.5.5;
-scikit-learn 1.9.1; pandas 3.1.1; pyarrow 26.0.1; opencv-python-headless
-5.1.0; scikit-image 0.26.0; Pillow 13.0.0; matplotlib 3.11.2. No torch, no
-GPU (CPU only).
-**Run history (for reproducibility):** the first execution attempt failed
-at EDA 5 with `OSError: [Errno 122] Disk quota exceeded` while writing
-`eda05_test_balance.png`; a second attempt ran through EDA, feature
-extraction, the SVM grid and 5-fold CV, then failed at
-`model_comparison.csv` with the same transient quota error (sibling jobs
-were filling the shared disk at the time). The final run is a complete
-clean re-execution from the start.
----
+| 0 | Very Mild Demented | Very Mild Demented | CORRECT |
+| 1 | Mild Demented | Mild Demented | CORRECT |
+| 2 | Non Demented | Non Demented | CORRECT |
+
+**Correct: 3 / 3.**
+
+## 10. Future plan
+
+1. **Patient-level split:** obtain or reconstruct subject IDs and re-split by patient — the single most important validation this dataset currently cannot support.
+2. **Convolutional model:** compare the 411 hand-crafted features against a fine-tuned CNN on raw slices, keeping the same split so the comparison is fair; the quality gate predicts the CNN should beat 0.9164 if it can see ventricle size and hippocampal atrophy.
+3. **More Moderate images:** 64 Moderate scans in total is the binding limit for that class — 15 test images cannot support a tight recall estimate.
+4. **Feature pruning:** drop the low-importance HOG components and re-check CV and test accuracy.
+5. **Augmentation:** test whether rotation/flip augmentation of the training slices (not the test set) lifts CV macro-F1.
+6. **Calibration:** check predicted probabilities per class before any screening use.
+
+## 11. References
+
+- Alzheimer MRI Disease Classification Dataset — brain MRI slices, 128×128 grayscale, four dementia stages, 6,400 images. (Data provenance; the image files are not shipped in this repository.)
+- Scikit-learn — SVC with grid search, StandardScaler, PCA, StratifiedKFold cross-validation, classification metrics.
+- XGBoost — gradient-boosted trees (XGBClassifier).
+- OpenCV, scikit-image, SciPy — image decoding, HOG, LBP and DCT feature extraction.
+- NumPy / pandas / Matplotlib / Seaborn — numerical work, data handling and figures.
+
+## 12. Reproducibility
+
+- **Notebook:** `12-alzheimer-mri-github.ipynb` — 33 code cells, all executed with stored outputs (execution counts 1–33, 0 errors). Run top to bottom; it regenerates `features.csv` (6,400 rows) and `results_summary.csv`.
+- **Files needed:** the image parquet files under `data/` (train + test, 6,400 images) — **not shipped in the repository**; place them under `data/` next to the notebook to rerun the image-decoding cells. The cached feature table `features.csv` (6,400 rows × 413 columns) is in the working folder and is loaded directly when present.
+- **Environment:** Python 3.12.3; NumPy, pandas, Matplotlib, Seaborn, OpenCV, scikit-image, SciPy, scikit-learn, XGBoost. Random seeds are fixed (`random_state=42`) for the PCA, the SVM, the forest and the CV folds, so a rerun gives the same numbers.
+- **Split rule (exact):** the dataset's own train/test division — train 5,120 images, test 1,280 images — applied before any scaler or PCA is fitted. Train/test class shares match within 1.4 points per class.
+- **Expected outputs:** SVM (RBF, tuned, C=50, gamma=scale, 151 PCA components) test accuracy 0.9164, macro-F1 0.9145, CV accuracy 0.8988; quality-gate verdict `ceiling-limited`; final demo 3/3 CORRECT.
+- **Figures:** all figures in `figures/` are the notebook's own stored plot outputs, extracted unchanged.
