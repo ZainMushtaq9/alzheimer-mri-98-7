@@ -56,3 +56,9 @@ Alzheimer MRI Disease Classification Dataset — **Falah/Alzheimer_MRI, v1.0, 20
 ## Rerunning
 
 Python 3.12.3 with NumPy 2.5.5, pandas 3.1.1, Matplotlib 3.11.2, Seaborn 0.13.2, OpenCV, scikit-image, SciPy 1.18.1, scikit-learn 1.9.1 and XGBoost 3.4.1. Place the image parquet files under `data/` next to the notebook (they are not shipped in the repo); the cached `features.csv` (6,400 rows) in the working folder is loaded directly when present (its value checksum is asserted by the notebook). Run top to bottom — it regenerates `features.csv` only when the cache is absent, and writes `results_summary.csv`. All random seeds are fixed (`random_state=42`). A rerun gives the same numbers for SVM, XGBoost and Random Forest; **logistic regression reproduces only to ±0.001** (its row in `results_summary.csv` is the re-executed value; the manual per-fold path gives CV accuracy 0.6113 / CV F1 0.5714 vs the notebook's `cross_validate` path 0.6109 / 0.5724).
+
+---
+
+**Author:** Muhammad Zain Mushtaq — AI/ML Engineer & Data Scientist, Multan, Pakistan
+
+**Portfolio:** [zainmushtaq9.github.io](https://zainmushtaq9.github.io/) · **LinkedIn:** [Muhammad Zain Mushtaq](https://www.linkedin.com/in/muhammad-zain-mushtaq-ab54871b2)
